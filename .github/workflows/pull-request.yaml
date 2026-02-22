@@ -1,0 +1,187 @@
+name: Pull Request
+
+on:
+  pull_request:
+    branches: [main]
+
+# All jobs run in parallel — none has a dependency on another.
+
+jobs:
+
+  # ------------------------------------------------------------
+  # Kotlin Lint — ktlint via the jlleitschuh/ktlint-gradle plugin
+  # configured in build.gradle.kts. Running through Gradle keeps
+  # CI behaviour identical to local: `./gradlew ktlintCheck`.
+  # ------------------------------------------------------------
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up JDK 11
+        uses: actions/setup-java@v5
+        with:
+          java-version: '11'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Run ktlint
+        run: ./gradlew ktlintCheck --no-daemon --console=plain
+
+  # ------------------------------------------------------------
+  # Unit & Integration Tests
+  # gradle/actions/setup-gradle handles wrapper caching and the
+  # Gradle build cache transparently.
+  # ------------------------------------------------------------
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up JDK 11
+        uses: actions/setup-java@v5
+        with:
+          java-version: '11'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Run tests
+        run: ./gradlew test --no-daemon --console=plain
+
+      - name: Publish test report
+        uses: actions/upload-artifact@v6
+        if: always()   # upload even when tests fail so results are always visible
+        with:
+          name: test-results
+          path: build/reports/tests/test/
+          retention-days: 7
+
+  # ------------------------------------------------------------
+  # Snyk — Source Code (SCA + SAST)
+  #
+  # Two scans in one job since they share the Gradle build environment:
+  #   snyk test       → SCA: checks dependencies for known CVEs
+  #   snyk code test  → SAST: static analysis of the Kotlin source
+  #
+  # Both findings are uploaded to the GitHub Security tab as SARIF.
+  # Requires Snyk Code to be enabled in your Snyk organisation.
+  # ------------------------------------------------------------
+  snyk-code:
+    name: Snyk — Code
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    env:
+      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up JDK 11
+        uses: actions/setup-java@v5
+        with:
+          java-version: '11'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Install Snyk CLI
+        uses: snyk/actions/setup@v1
+
+      - name: Snyk SCA — dependency vulnerabilities
+        run: snyk test --severity-threshold=high --sarif-file-output=snyk-sca.sarif
+        continue-on-error: true   # upload SARIF even on findings; blocking is done by threshold
+
+      - name: Snyk Code — SAST
+        run: snyk code test --severity-threshold=high --sarif-file-output=snyk-sast.sarif
+        continue-on-error: true
+
+      - name: Upload SCA results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v4
+        if: always()
+        with:
+          sarif_file: snyk-sca.sarif
+          category: snyk-sca
+
+      - name: Upload SAST results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v4
+        if: always()
+        with:
+          sarif_file: snyk-sast.sarif
+          category: snyk-sast
+
+  # ------------------------------------------------------------
+  # Snyk — Container (Dockerfile)
+  # Builds the image locally (no push) and scans both the image
+  # layers and the Dockerfile for vulnerabilities.
+  # ------------------------------------------------------------
+  snyk-container:
+    name: Snyk — Container
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v6
+
+      # Build locally for scanning only — the image is never pushed here.
+      # Using the git SHA as the tag ensures no collision between concurrent PR builds.
+      - name: Build image
+        run: docker build -t personfinder:${{ github.sha }} .
+
+      - name: Snyk container scan
+        uses: snyk/actions/docker@v1
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          image: personfinder:${{ github.sha }}
+          args: --severity-threshold=high --sarif-file-output=snyk-container.sarif
+        continue-on-error: true
+
+      - name: Upload container results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v4
+        if: always()
+        with:
+          sarif_file: snyk-container.sarif
+          category: snyk-container
+
+  # ------------------------------------------------------------
+  # Snyk — Infrastructure as Code (k8s manifests)
+  # Scans all YAML files under k8s/ for misconfigurations and
+  # policy violations without needing a cluster connection.
+  # ------------------------------------------------------------
+  snyk-iac:
+    name: Snyk — IaC
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Snyk IaC scan
+        uses: snyk/actions/iac@v1
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          file: k8s/
+          args: --severity-threshold=high --sarif-file-output=snyk-iac.sarif
+        continue-on-error: true
+
+      - name: Upload IaC results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v4
+        if: always()
+        with:
+          sarif_file: snyk-iac.sarif
+          category: snyk-iac

@@ -1,0 +1,90 @@
+name: Tag
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+env:
+  AWS_REGION: us-west-2
+  ECR_REPOSITORY: personfinder
+
+jobs:
+
+  # ------------------------------------------------------------
+  # Promote an already-built image to the production ECR.
+  #
+  # Rather than rebuilding from source, we locate the image that
+  # was built and pushed during the merge workflow — identified by
+  # the short SHA of the commit this tag points to — and push it
+  # to the production ECR under the git tag as the image tag.
+  # This guarantees the exact same image that passed CI is what
+  # reaches production; no rebuild, no drift.
+  #
+  # Credentials are configured twice in sequence:
+  #   1. Source (non-prod) account — to pull the SHA-tagged image
+  #   2. Production account        — to push the release-tagged image
+  # Docker's credential store retains the source registry login
+  # across the credential switch, so the re-tag and push work
+  # without re-authenticating to the source.
+  # ------------------------------------------------------------
+  promote:
+    name: Promote to Production ECR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # required for OIDC token exchange with AWS STS
+
+    steps:
+      - uses: actions/checkout@v6
+
+      # Dereference the tag to the underlying commit SHA.
+      # git rev-parse --short HEAD works correctly for both lightweight
+      # and annotated tags since checkout leaves HEAD at the tagged commit.
+      - name: Compute short SHA
+        run: echo "SHORT_SHA=$(git rev-parse --short HEAD)" >> $GITHUB_ENV
+
+      # ----------------------------------------------------------
+      # Phase 1: pull the image from the non-prod ECR
+      # ----------------------------------------------------------
+      - name: Configure AWS credentials — source
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: <SOURCE_GITHUB_ACTIONS_ROLE_ARN>
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to source ECR
+        id: login-ecr-source
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Pull image from source ECR
+        env:
+          REGISTRY: ${{ steps.login-ecr-source.outputs.registry }}
+        run: docker pull $REGISTRY/$ECR_REPOSITORY:$SHORT_SHA
+
+      # ----------------------------------------------------------
+      # Phase 2: retag and push to the production ECR
+      # The source registry login persists in Docker's credential
+      # store, so the image pulled above is still accessible after
+      # the AWS credentials are switched to the production account.
+      # ----------------------------------------------------------
+      - name: Configure AWS credentials — production
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: <PROD_GITHUB_ACTIONS_ROLE_ARN>
+          aws-region: ${{ env.AWS_REGION }}
+          unset-current-credentials: true   # clear source creds before assuming prod role
+
+      - name: Login to production ECR
+        id: login-ecr-prod
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Retag and push to production ECR
+        env:
+          SOURCE_REGISTRY: ${{ steps.login-ecr-source.outputs.registry }}
+          PROD_REGISTRY: ${{ steps.login-ecr-prod.outputs.registry }}
+        run: |
+          docker tag \
+            $SOURCE_REGISTRY/$ECR_REPOSITORY:$SHORT_SHA \
+            $PROD_REGISTRY/$ECR_REPOSITORY:${{ github.ref_name }}
+          docker push $PROD_REGISTRY/$ECR_REPOSITORY:${{ github.ref_name }}

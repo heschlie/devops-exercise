@@ -1,0 +1,56 @@
+name: Merge
+
+on:
+  push:
+    branches: [main]
+
+env:
+  AWS_REGION: us-west-2
+  ECR_REPOSITORY: personfinder
+
+jobs:
+
+  # ------------------------------------------------------------
+  # Build the container image and push it to ECR tagged with the
+  # git short SHA. No long-lived AWS credentials are stored —
+  # authentication uses GitHub's OIDC provider to assume an IAM
+  # role via STS:AssumeRoleWithWebIdentity.
+  #
+  # Pre-requisites in AWS:
+  #   - An OIDC identity provider for token.actions.githubusercontent.com
+  #   - An IAM role with a trust policy scoped to this repo and the main
+  #     branch, with permissions: ecr:GetAuthorizationToken,
+  #     ecr:BatchCheckLayerAvailability, ecr:InitiateLayerUpload,
+  #     ecr:UploadLayerPart, ecr:CompleteLayerUpload, ecr:PutImage
+  #   - Replace <GITHUB_ACTIONS_ROLE_ARN> below with that role's ARN.
+  # ------------------------------------------------------------
+  build-push:
+    name: Build & Push to ECR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # required for OIDC token exchange with AWS STS
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Compute short SHA
+        run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> $GITHUB_ENV
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: <GITHUB_ACTIONS_ROLE_ARN>
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ env.SHORT_SHA }}
+        run: |
+          docker build -t $REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+          docker push $REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
