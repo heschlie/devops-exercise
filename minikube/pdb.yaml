@@ -1,0 +1,20 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: personfinder
+  namespace: personfinder
+  labels:
+    app.kubernetes.io/name: personfinder
+spec:
+  # Guarantee at least 50% of pods remain available during voluntary disruptions
+  # (node drains, cluster upgrades, etc.).
+  #
+  # With minReplicas=3: at least 2 pods must be up (⌈3×0.5⌉), allowing 1 disruption.
+  # With maxReplicas=10: at least 5 pods must be up, allowing 5 concurrent disruptions.
+  #
+  # Using a percentage rather than an absolute value means the budget automatically
+  # scales with the HPA without needing to be updated.
+  minAvailable: "50%"
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: personfinder

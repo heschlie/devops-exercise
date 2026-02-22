@@ -1,0 +1,24 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: personfinder
+  namespace: personfinder
+  labels:
+    app.kubernetes.io/name: personfinder
+  # No cert-manager, external-dns, or Traefik annotations needed locally.
+  # The minikube ingress addon ships the NGINX Ingress Controller; enabling
+  # it is sufficient for HTTP routing.
+spec:
+  ingressClassName: nginx
+  # No TLS block — HTTP only for local development.
+  rules:
+    - host: waldo.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: personfinder
+                port:
+                  number: 80

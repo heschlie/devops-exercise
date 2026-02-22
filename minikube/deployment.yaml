@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: personfinder
+  namespace: personfinder
+  labels:
+    app.kubernetes.io/name: personfinder
+spec:
+  # Start with a single replica to conserve local resources.
+  # The HPA will scale this up to 3 if CPU utilisation exceeds the threshold.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: personfinder
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: personfinder
+    spec:
+      serviceAccountName: personfinder
+
+      # topologySpreadConstraints are intentionally omitted. Minikube is a
+      # single-node cluster so a zone-spread constraint with DoNotSchedule
+      # would prevent pods from scheduling at all.
+
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+
+      terminationGracePeriodSeconds: 60
+
+      containers:
+        - name: personfinder
+          # Image must be built directly into minikube's Docker daemon before
+          # deploying. See the README for the required build steps.
+          # imagePullPolicy: Never tells Kubernetes not to contact any registry —
+          # it will fail fast with ErrImageNeverPull if the image is absent rather
+          # than hanging on a pull attempt.
+          image: personfinder:dev
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+
+          env:
+            - name: OPEN_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: personfinder-secrets
+                  key: OPEN_API_KEY
+
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 768Mi
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+          startupProbe:
+            httpGet:
+              path: /api/v1/persons
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 20
+            timeoutSeconds: 5
+
+          livenessProbe:
+            httpGet:
+              path: /api/v1/persons
+              port: 8080
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            failureThreshold: 3
+            timeoutSeconds: 5
+
+          readinessProbe:
+            httpGet:
+              path: /api/v1/persons
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 5
+
+      volumes:
+        - name: tmp
+          emptyDir: {}
