@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: personfinder
+  namespace: personfinder
+  labels:
+    app.kubernetes.io/name: personfinder
+spec:
+  selector:
+    app.kubernetes.io/name: personfinder
+  ports:
+    - name: http
+      port: 80
+      targetPort: http   # references the named containerPort in the Deployment
+      protocol: TCP
+  type: ClusterIP

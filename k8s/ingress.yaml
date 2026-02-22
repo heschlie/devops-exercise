@@ -1,0 +1,53 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: personfinder
+  namespace: personfinder
+  labels:
+    app.kubernetes.io/name: personfinder
+  annotations:
+    # --- cert-manager ---
+    # Provisions and renews a Let's Encrypt certificate, storing the signed
+    # cert and key in the Kubernetes Secret named in spec.tls below. Traefik
+    # reads that Secret directly to terminate TLS in-cluster — no ACM or
+    # external certificate store required.
+    # Switch to letsencrypt-staging while validating the setup to avoid
+    # hitting Let's Encrypt production rate limits.
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+
+    # --- Traefik ---
+    # Route this Ingress through Traefik's "websecure" (HTTPS/443) entrypoint.
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+
+    # Enable TLS on this router so Traefik uses the cert provisioned by cert-manager.
+    traefik.ingress.kubernetes.io/router.tls: "true"
+
+    # HTTP→HTTPS redirect is best handled globally in the Traefik Helm values
+    # (ports.web.redirectTo: websecure) rather than per-Ingress, so it is not
+    # configured here. If you need per-route redirect, create a Traefik
+    # Middleware resource with redirectScheme and reference it via
+    # traefik.ingress.kubernetes.io/router.middlewares.
+
+    # --- external-dns ---
+    # Upserts a Route 53 record pointing at the Traefik service's external IP/hostname.
+    external-dns.alpha.kubernetes.io/hostname: waldo.example.com
+
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - waldo.example.com
+      # cert-manager creates and rotates this Secret. Traefik watches for
+      # Secret changes and reloads the certificate without downtime.
+      secretName: personfinder-tls
+  rules:
+    - host: waldo.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: personfinder
+                port:
+                  number: 80

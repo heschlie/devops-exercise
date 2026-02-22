@@ -1,0 +1,41 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: personfinder
+  namespace: personfinder
+  labels:
+    app.kubernetes.io/name: personfinder
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: personfinder
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          # Scale out when average CPU across all pods exceeds 70% of their
+          # request. 70% leaves a buffer before saturation while still
+          # triggering scale-out ahead of user-visible latency degradation.
+          averageUtilization: 70
+  behavior:
+    scaleUp:
+      # Begin scaling up quickly once the threshold is breached; a 60 s
+      # stabilisation window prevents reacting to momentary spikes.
+      stabilizationWindowSeconds: 60
+      policies:
+        - type: Pods
+          value: 2            # add at most 2 pods per period
+          periodSeconds: 60
+    scaleDown:
+      # Be conservative when scaling down to avoid thrashing. Wait 5 minutes
+      # of sustained low CPU before removing pods.
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1            # remove at most 1 pod per period
+          periodSeconds: 60
