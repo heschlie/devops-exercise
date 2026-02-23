@@ -131,10 +131,10 @@ echo "$(minikube ip) waldo.local" | sudo tee -a /etc/hosts
 ### 6. Verify the application
 
 ```bash
-curl http://waldo.local/api/v1/persons
+curl -I http://waldo.local/api/v1/persons
 ```
 
-A `200 OK` response confirms the ingress, service, and pod are all wired up
+A `HTTP/1.1 200` response confirms the ingress, service, and pod are all wired up
 correctly.
 
 ### Updating the image after a code change
